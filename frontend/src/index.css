@@ -1,0 +1,86 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-primary: #0a0a0f;
+  --bg-secondary: #12121a;
+  --bg-tertiary: #1a1a25;
+  --text-primary: #f0f0f5;
+  --text-secondary: #9090a0;
+  --text-muted: #606070;
+  --border-color: #2a2a35;
+  --lighter-color: #4a6a9a;
+  --hyperliquid-color: #5aad69;
+  --bid-color: #4a7c59;
+  --ask-color: #8a5a5a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'JetBrains Mono', monospace;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  min-height: 100vh;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-secondary);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Selection */
+::selection {
+  background: var(--hyperliquid-color);
+  color: var(--text-primary);
+}
+
+/* Recharts customizations */
+.recharts-cartesian-axis-tick-value {
+  font-size: 11px;
+  fill: var(--text-secondary);
+}
+
+.recharts-tooltip-wrapper {
+  outline: none;
+}
+
+@layer components {
+  .glass-panel {
+    background: linear-gradient(
+      135deg,
+      rgba(26, 26, 37, 0.95) 0%,
+      rgba(18, 18, 26, 0.98) 100%
+    );
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+  }
+  
+  .glow-lighter {
+    box-shadow: 0 0 12px rgba(74, 124, 89, 0.08);
+  }
+  
+  .glow-hyperliquid {
+    box-shadow: 0 0 12px rgba(90, 111, 138, 0.08);
+  }
+}
