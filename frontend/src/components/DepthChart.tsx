@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import {
   AreaChart,
   Area,
@@ -18,6 +18,7 @@ interface DepthChartProps {
   loading: boolean;
   visibleExchanges: VisibleExchanges;
   maxPctDeviation: number;
+  onChartVisibilityChange?: (isOpen: boolean) => void;
 }
 
 // Colors (saturated for better visibility while maintaining cohesion)
@@ -313,9 +314,14 @@ function CustomTooltip({ active, payload, label }: CustomTooltipProps) {
   );
 }
 
-export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }: DepthChartProps) {
+export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation, onChartVisibilityChange }: DepthChartProps) {
   const [showChart, setShowChart] = useState(false);
   const [showWarning, setShowWarning] = useState(false);
+  
+  // Notify parent when chart visibility changes
+  useEffect(() => {
+    onChartVisibilityChange?.(showChart);
+  }, [showChart, onChartVisibilityChange]);
 
   // Only process chart data when chart is visible to save RAM
   const chartData = useMemo(() => {
@@ -515,6 +521,9 @@ export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }:
     return `${data.symbol} Depth`;
   };
 
+  // Count active exchanges
+  const countActiveExchanges = Object.values(visibleExchanges).filter(Boolean).length;
+
   const handleToggleChart = () => {
     if (!showChart) {
       // Show warning before enabling chart
@@ -545,6 +554,11 @@ export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }:
             </div>
             <p className="text-[var(--text-secondary)] mb-6 leading-relaxed">
               The depth chart visualization requires significant memory to render. Be careful when enabling multiple exchanges at once, as this may slow down your browser.
+              {countActiveExchanges > 4 && (
+                <span className="block mt-2 font-medium text-yellow-400">
+                  You currently have {countActiveExchanges} exchanges selected. Consider disabling some exchanges first for better performance.
+                </span>
+              )}
             </p>
             <div className="flex gap-3 justify-end">
               <button

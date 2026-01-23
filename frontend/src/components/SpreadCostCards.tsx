@@ -168,16 +168,16 @@ function InsufficientLiquidityDisplay() {
   );
 }
 
-// Exchange colors for the chart
+// Exchange colors for the chart - matching DepthChart colors
 const exchangeColors: Record<string, string> = {
-  'Lighter': '#3b82f6',      // blue
-  'Hyperliquid': '#8b5cf6',  // purple
-  'Extended': '#10b981',     // green
-  'Pacifica': '#f59e0b',     // amber
-  'EdgeX': '#ef4444',         // red
-  'Paradex': '#06b6d4',       // cyan
-  'Binance': '#f59e0b',       // amber
-  'Bybit': '#10b981',         // green
+  'Lighter': '#4a6a9a',      // LIGHTER_COLOR
+  'Hyperliquid': '#5aad69',  // HL_COLOR
+  'Extended': '#3a6b4a',     // EXTENDED_COLOR
+  'Pacifica': '#5aa5d4',     // PACIFICA_COLOR
+  'EdgeX': '#6a6a6a',        // EDGEX_COLOR
+  'Paradex': '#9a7aa5',      // PARADEX_COLOR
+  'Binance': '#9a8a4a',      // BINANCE_COLOR
+  'Bybit': '#9a7a5a',        // BYBIT_COLOR
 };
 
 export function SpreadCostCards({ data, visibleExchanges, selectedMarket }: SpreadCostCardsProps) {

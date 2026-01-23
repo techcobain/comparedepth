@@ -43,6 +43,7 @@ function App() {
   // RAM warning modal state
   const [showRamWarning, setShowRamWarning] = useState(false);
   const [pendingExchange, setPendingExchange] = useState<'lighter' | 'hyperliquid' | 'extended' | 'pacifica' | 'edgex' | 'paradex' | 'binance' | 'bybit' | null>(null);
+  const [isDepthChartOpen, setIsDepthChartOpen] = useState(false);
 
   // Auto-select first market when loaded
   useEffect(() => {
@@ -60,8 +61,8 @@ function App() {
     const currentlyActive = countActiveExchanges(visibleExchanges);
     const isEnabling = !visibleExchanges[exchange];
 
-    // If enabling and would exceed 4 exchanges, show warning
-    if (isEnabling && currentlyActive >= 4) {
+    // If enabling and would exceed 4 exchanges, show warning only if depth chart is open
+    if (isEnabling && currentlyActive >= 4 && isDepthChartOpen) {
       setPendingExchange(exchange);
       setShowRamWarning(true);
       return;
@@ -153,6 +154,7 @@ function App() {
           loading={depthLoading} 
           visibleExchanges={visibleExchanges}
           maxPctDeviation={maxPctDeviation}
+          onChartVisibilityChange={setIsDepthChartOpen}
         />
 
         {/* Spread Cost Cards */}
