@@ -140,8 +140,15 @@ class ExtendedClient:
     
     async def _send_ping(self, ws: websockets.WebSocketClientProtocol):
         """Send a ping to keep the connection alive."""
+        if not ws.open:
+            return
         try:
-            await ws.ping()
+            pong = await ws.ping()
+            await asyncio.wait_for(pong, timeout=15.0)
+        except asyncio.TimeoutError:
+            print("[Extended] Ping timeout")
+        except ConnectionClosed:
+            pass  # Will reconnect
         except Exception as e:
             print(f"[Extended] Error sending ping: {e}")
     
@@ -158,9 +165,9 @@ class ExtendedClient:
                 
                 async with websockets.connect(
                     ws_url,
-                    ping_interval=20,  # Send client ping every 20s (server sends every 15s)
-                    ping_timeout=10,   # Expect pong within 10s (matches Extended's expectation)
-                    close_timeout=5
+                    ping_interval=30,  # Send client ping every 30s
+                    ping_timeout=20,   # Allow 20s for pong (more lenient under load)
+                    close_timeout=10
                 ) as ws:
                     delay = 1  # Reset delay on success
                     self._last_message_time = time.time()

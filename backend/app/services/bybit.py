@@ -220,7 +220,8 @@ class BybitClient:
     
     async def _subscribe_symbol(self, symbol: str):
         """Subscribe to a symbol's orderbook topic."""
-        if not self.ws:
+        ws = self.ws
+        if not ws or not ws.open:
             return
         
         try:
@@ -233,10 +234,14 @@ class BybitClient:
                 "op": "subscribe",
                 "args": [topic]
             }
-            await self.ws.send(json.dumps(subscribe_msg))
+            await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=10.0)
             self.subscribed_symbols.add(symbol)
             print(f"[Bybit] Subscribed to {symbol} ({topic})")
             
+        except asyncio.TimeoutError:
+            print(f"[Bybit] Timeout subscribing to {symbol}")
+        except ConnectionClosed:
+            print(f"[Bybit] Connection closed while subscribing to {symbol}")
         except Exception as e:
             print(f"[Bybit] Error subscribing to {symbol}: {e}")
     
@@ -316,10 +321,15 @@ class BybitClient:
     
     async def _send_ping(self):
         """Send a ping to keep connection alive."""
-        if self.ws:
+        ws = self.ws
+        if ws and ws.open:
             try:
                 ping_msg = {"op": "ping"}
-                await self.ws.send(json.dumps(ping_msg))
+                await asyncio.wait_for(ws.send(json.dumps(ping_msg)), timeout=10.0)
+            except asyncio.TimeoutError:
+                print("[Bybit] Ping timeout")
+            except ConnectionClosed:
+                pass  # Will reconnect
             except Exception as e:
                 print(f"[Bybit] Ping error: {e}")
     
@@ -329,12 +339,18 @@ class BybitClient:
             while True:
                 await asyncio.sleep(PING_INTERVAL_SECONDS)
                 
+                ws = self.ws
+                if not ws or not ws.open:
+                    return
+                
                 elapsed = time.time() - self._last_message_time
                 
                 if elapsed >= RECONNECT_TIMEOUT_SECONDS:
                     print(f"[Bybit] No message for {elapsed:.0f}s, forcing reconnection...")
-                    if self.ws:
-                        await self.ws.close()
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
                     return
                 
                 # Send ping
@@ -342,19 +358,30 @@ class BybitClient:
                     
         except asyncio.CancelledError:
             pass
+        except ConnectionClosed:
+            pass  # Will reconnect
         except Exception as e:
             print(f"[Bybit] Heartbeat monitor error: {e}")
     
     async def _receive_messages(self):
         """Receive and handle WebSocket messages."""
-        if not self.ws:
+        ws = self.ws
+        if not ws:
             return
         
         try:
-            async for message in self.ws:
-                self._last_message_time = time.time()
-                await self._handle_message(message)
+            while ws.open:
+                try:
+                    message = await asyncio.wait_for(ws.recv(), timeout=90.0)
+                    self._last_message_time = time.time()
+                    await self._handle_message(message)
+                except asyncio.TimeoutError:
+                    if not ws.open:
+                        break
+                    print("[Bybit] No message for 90s, continuing...")
         except ConnectionClosed:
+            raise
+        except asyncio.CancelledError:
             raise
         except Exception as e:
             print(f"[Bybit] Receive error: {e}")
@@ -373,9 +400,9 @@ class BybitClient:
                 
                 async with websockets.connect(
                     ws_url,
-                    ping_interval=None,  # We handle pings ourselves
-                    ping_timeout=None,
-                    close_timeout=5
+                    ping_interval=30,
+                    ping_timeout=20,
+                    close_timeout=10
                 ) as ws:
                     self.ws = ws
                     self._connected = True

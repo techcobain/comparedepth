@@ -27,51 +27,81 @@ class LighterClient:
     
     async def subscribe_to_market(self, market_id: int):
         """Subscribe to a market's order book."""
-        if self.ws:
-            subscribe_msg = {
-                "type": "subscribe",
-                "channel": f"order_book/{market_id}"
-            }
-            await self.ws.send(json.dumps(subscribe_msg))
-            self.subscribed_markets.add(market_id)
-            print(f"[Lighter] Subscribed to market_id {market_id}")
+        ws = self.ws
+        if ws and ws.open:
+            try:
+                subscribe_msg = {
+                    "type": "subscribe",
+                    "channel": f"order_book/{market_id}"
+                }
+                await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=5.0)
+                self.subscribed_markets.add(market_id)
+                print(f"[Lighter] Subscribed to market_id {market_id}")
+            except Exception as e:
+                print(f"[Lighter] Error subscribing to market_id {market_id}: {e}")
     
     async def resubscribe_all(self):
         """Re-subscribe to all markets to get fresh snapshots."""
-        if not self.ws:
+        ws = self.ws
+        if not ws or not ws.open:
             return
         
         print(f"[Lighter] Re-subscribing to {len(self.subscribed_markets)} markets for fresh snapshots...")
         for market_id in list(self.subscribed_markets):
+            # Check connection is still open
+            if not ws.open:
+                print("[Lighter] Connection closed during resubscription")
+                return
+            
             # Unsubscribe first
             try:
                 unsub_msg = {
                     "type": "unsubscribe",
                     "channel": f"order_book/{market_id}"
                 }
-                await self.ws.send(json.dumps(unsub_msg))
+                await asyncio.wait_for(ws.send(json.dumps(unsub_msg)), timeout=5.0)
             except Exception:
                 pass
             
             # Small delay
             await asyncio.sleep(0.05)
             
+            # Check again before re-subscribing
+            if not ws.open:
+                print("[Lighter] Connection closed during resubscription")
+                return
+            
             # Re-subscribe
-            subscribe_msg = {
-                "type": "subscribe",
-                "channel": f"order_book/{market_id}"
-            }
-            await self.ws.send(json.dumps(subscribe_msg))
+            try:
+                subscribe_msg = {
+                    "type": "subscribe",
+                    "channel": f"order_book/{market_id}"
+                }
+                await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=5.0)
+            except Exception as e:
+                print(f"[Lighter] Error resubscribing to {market_id}: {e}")
+                return
             await asyncio.sleep(0.05)
         
         print(f"[Lighter] Re-subscription complete")
     
     async def _resync_loop(self):
         """Periodically re-subscribe to get fresh snapshots."""
-        while self._running:
-            await asyncio.sleep(RESYNC_INTERVAL_SECONDS)
-            if self._running and self.ws:
-                await self.resubscribe_all()
+        try:
+            while self._running:
+                await asyncio.sleep(RESYNC_INTERVAL_SECONDS)
+                if self._running and self.ws and self.ws.open:
+                    try:
+                        await self.resubscribe_all()
+                    except websockets.ConnectionClosed:
+                        print("[Lighter] Connection closed during resync")
+                        return
+                    except Exception as e:
+                        print(f"[Lighter] Error in resync: {e}")
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            print(f"[Lighter] Resync loop error: {e}")
     
     def _parse_order_book_message(self, data: dict) -> tuple:
         """
@@ -128,8 +158,12 @@ class LighterClient:
             # Handle ping/pong - Lighter sends {"type":"ping"}, we respond with {"type":"pong"}
             if msg_type == "ping":
                 pong_msg = {"type": "pong"}
-                if self.ws:
-                    await self.ws.send(json.dumps(pong_msg))
+                ws = self.ws
+                if ws and ws.open:
+                    try:
+                        await asyncio.wait_for(ws.send(json.dumps(pong_msg)), timeout=5.0)
+                    except Exception:
+                        pass
                 return
             
             # Handle order book messages
@@ -175,9 +209,9 @@ class LighterClient:
                 
                 async with websockets.connect(
                     settings.lighter_ws_url,
-                    ping_interval=None,  # We handle pings manually
-                    ping_timeout=None,
-                    close_timeout=5
+                    ping_interval=30,  # Send ping every 30s
+                    ping_timeout=20,   # Allow 20s for pong response
+                    close_timeout=10
                 ) as ws:
                     self.ws = ws
                     self.manager.lighter_connected = True
@@ -194,12 +228,27 @@ class LighterClient:
                     # Start resync loop
                     resync_task = asyncio.create_task(self._resync_loop())
                     
-                    # Message loop
-                    async for message in ws:
-                        await self.handle_message(message)
+                    # Message loop with timeout
+                    while self._running:
+                        try:
+                            message = await asyncio.wait_for(ws.recv(), timeout=90.0)
+                            await self.handle_message(message)
+                        except asyncio.TimeoutError:
+                            print("[Lighter] No message for 90s, checking connection...")
+                            # Send a ping to check if connection is alive
+                            try:
+                                pong = await ws.ping()
+                                await asyncio.wait_for(pong, timeout=10.0)
+                            except Exception:
+                                print("[Lighter] Ping failed, reconnecting...")
+                                break
             
             except websockets.ConnectionClosed as e:
                 print(f"[Lighter] Connection closed: {e}")
+            except asyncio.CancelledError:
+                print("[Lighter] Task cancelled, shutting down...")
+                self._running = False
+                raise
             except Exception as e:
                 print(f"[Lighter] Error: {e}")
             finally:

@@ -221,7 +221,8 @@ class BinanceClient:
     
     async def _subscribe_symbol(self, symbol: str):
         """Subscribe to a symbol's diff depth stream and fetch snapshot."""
-        if not self.ws:
+        ws = self.ws
+        if not ws or not ws.open:
             return
         
         try:
@@ -236,13 +237,17 @@ class BinanceClient:
                 "params": [stream_name],
                 "id": int(time.time() * 1000)
             }
-            await self.ws.send(json.dumps(subscribe_msg))
+            await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=10.0)
             self.subscribed_symbols.add(symbol)
             print(f"[Binance] Subscribed to {symbol} ({stream_name})")
             
             # Fetch snapshot (events will be buffered until snapshot is ready)
             asyncio.create_task(self._fetch_snapshot_for_symbol(symbol))
             
+        except asyncio.TimeoutError:
+            print(f"[Binance] Timeout subscribing to {symbol}")
+        except ConnectionClosed:
+            print(f"[Binance] Connection closed while subscribing to {symbol}")
         except Exception as e:
             print(f"[Binance] Error subscribing to {symbol}: {e}")
     
@@ -321,10 +326,15 @@ class BinanceClient:
     
     async def _send_ping(self):
         """Send a ping to keep connection alive."""
-        if self.ws:
+        ws = self.ws
+        if ws and ws.open:
             try:
-                pong_waiter = await self.ws.ping()
-                await asyncio.wait_for(pong_waiter, timeout=10)
+                pong_waiter = await ws.ping()
+                await asyncio.wait_for(pong_waiter, timeout=15)
+            except asyncio.TimeoutError:
+                print("[Binance] Ping timeout")
+            except ConnectionClosed:
+                pass  # Will reconnect
             except Exception as e:
                 print(f"[Binance] Ping error: {e}")
     
@@ -334,31 +344,48 @@ class BinanceClient:
             while True:
                 await asyncio.sleep(5)
                 
+                ws = self.ws
+                if not ws or not ws.open:
+                    return
+                
                 elapsed = time.time() - self._last_message_time
                 
                 if elapsed >= RECONNECT_TIMEOUT_SECONDS:
                     print(f"[Binance] No message for {elapsed:.0f}s, forcing reconnection...")
-                    if self.ws:
-                        await self.ws.close()
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
                     return
                 elif elapsed >= PING_INTERVAL_SECONDS:
                     await self._send_ping()
                     
         except asyncio.CancelledError:
             pass
+        except ConnectionClosed:
+            pass  # Will reconnect
         except Exception as e:
             print(f"[Binance] Heartbeat monitor error: {e}")
     
     async def _receive_messages(self):
         """Receive and handle WebSocket messages."""
-        if not self.ws:
+        ws = self.ws
+        if not ws:
             return
         
         try:
-            async for message in self.ws:
-                self._last_message_time = time.time()
-                await self._handle_message(message)
+            while ws.open:
+                try:
+                    message = await asyncio.wait_for(ws.recv(), timeout=90.0)
+                    self._last_message_time = time.time()
+                    await self._handle_message(message)
+                except asyncio.TimeoutError:
+                    if not ws.open:
+                        break
+                    print("[Binance] No message for 90s, continuing...")
         except ConnectionClosed:
+            raise
+        except asyncio.CancelledError:
             raise
         except Exception as e:
             print(f"[Binance] Receive error: {e}")
@@ -377,9 +404,9 @@ class BinanceClient:
                 
                 async with websockets.connect(
                     ws_url,
-                    ping_interval=None,
-                    ping_timeout=None,
-                    close_timeout=5
+                    ping_interval=30,
+                    ping_timeout=20,
+                    close_timeout=10
                 ) as ws:
                     self.ws = ws
                     self._connected = True

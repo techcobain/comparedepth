@@ -101,6 +101,8 @@ class HyperliquidClient:
         label: str
     ):
         """Subscribe to a coin on a specific WebSocket."""
+        if not ws.open:
+            return
         try:
             # Native Hyperliquid API only supports nSigFigs and mantissa (optional)
             subscribe_msg = {
@@ -111,8 +113,12 @@ class HyperliquidClient:
                     "nSigFigs": n_sig_figs
                 }
             }
-            await ws.send(json.dumps(subscribe_msg))
+            await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=10.0)
             print(f"[HL-{label}] Subscribed to {coin} (nSigFigs={n_sig_figs})")
+        except asyncio.TimeoutError:
+            print(f"[HL-{label}] Timeout subscribing to {coin}")
+        except ConnectionClosed:
+            print(f"[HL-{label}] Connection closed while subscribing to {coin}")
         except Exception as e:
             print(f"[HL-{label}] Error subscribing to {coin}: {e}")
     
@@ -183,10 +189,15 @@ class HyperliquidClient:
 
     async def _send_ping(self, ws: websockets.WebSocketClientProtocol, precision_level: str):
         """Send a ping message to keep the connection alive."""
+        if not ws.open:
+            return
         try:
             ping_msg = {"method": "ping"}
-            await ws.send(json.dumps(ping_msg))
-            print(f"[HL-{precision_level}] Sent ping")
+            await asyncio.wait_for(ws.send(json.dumps(ping_msg)), timeout=10.0)
+        except asyncio.TimeoutError:
+            print(f"[HL-{precision_level}] Ping send timeout")
+        except ConnectionClosed:
+            pass  # Connection already closed, will reconnect
         except Exception as e:
             print(f"[HL-{precision_level}] Error sending ping: {e}")
     
@@ -196,13 +207,20 @@ class HyperliquidClient:
             while True:
                 await asyncio.sleep(5)  # Check every 5 seconds
                 
+                # Check if connection is still open
+                if not ws.open:
+                    return
+                
                 last_msg_time = self._last_message_time.get(precision_level, time.time())
                 elapsed = time.time() - last_msg_time
                 
                 if elapsed >= RECONNECT_TIMEOUT_SECONDS:
                     # No message for 60s - force reconnection
                     print(f"[HL-{precision_level}] No message for {elapsed:.0f}s, forcing reconnection...")
-                    await ws.close()
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
                     return
                 elif elapsed >= PING_INTERVAL_SECONDS:
                     # No message for 30s - send ping
@@ -210,17 +228,28 @@ class HyperliquidClient:
                     
         except asyncio.CancelledError:
             pass
+        except ConnectionClosed:
+            pass  # Connection closed, will reconnect
         except Exception as e:
             print(f"[HL-{precision_level}] Heartbeat monitor error: {e}")
     
     async def _receive_messages(self, ws: websockets.WebSocketClientProtocol, precision_level: str):
         """Receive and handle WebSocket messages."""
         try:
-            async for message in ws:
-                # Update last message time on ANY message (including pong)
-                self._last_message_time[precision_level] = time.time()
-                await self._handle_message(message, precision_level)
+            while ws.open:
+                try:
+                    message = await asyncio.wait_for(ws.recv(), timeout=90.0)
+                    # Update last message time on ANY message (including pong)
+                    self._last_message_time[precision_level] = time.time()
+                    await self._handle_message(message, precision_level)
+                except asyncio.TimeoutError:
+                    # No message for 90s, check connection
+                    if not ws.open:
+                        break
+                    print(f"[HL-{precision_level}] No message for 90s, continuing...")
         except ConnectionClosed:
+            raise
+        except asyncio.CancelledError:
             raise
         except Exception as e:
             print(f"[HL-{precision_level}] Receive error: {e}")
@@ -247,9 +276,9 @@ class HyperliquidClient:
                 
                 async with websockets.connect(
                     settings.hl_ws_url,
-                    ping_interval=None,  # Disable library ping, we handle it ourselves
-                    ping_timeout=None,
-                    close_timeout=5
+                    ping_interval=30,   # Send ping every 30s
+                    ping_timeout=20,    # Allow 20s for pong (more lenient under load)
+                    close_timeout=10
                 ) as ws:
                     delay = 1  # Reset delay on success
                     

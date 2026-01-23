@@ -245,27 +245,47 @@ class EdgeXClient:
         if contract_id in self.subscribed_contracts:
             return
         
-        # EdgeX subscription format:
-        # {"type": "subscribe", "channel": "depth.{contractId}.{levels}"}
-        channel = f"depth.{contract_id}.{settings.edgex_depth_levels}"
-        subscribe_msg = {
-            "type": "subscribe",
-            "channel": channel
-        }
-        await ws.send(json.dumps(subscribe_msg))
-        self.subscribed_contracts.add(contract_id)
+        if not ws.open:
+            return
         
-        symbol = self.contract_to_symbol.get(contract_id, contract_id)
-        print(f"[EdgeX] Subscribed to {symbol} (contract: {contract_id}, levels: {settings.edgex_depth_levels})")
+        try:
+            # EdgeX subscription format:
+            # {"type": "subscribe", "channel": "depth.{contractId}.{levels}"}
+            channel = f"depth.{contract_id}.{settings.edgex_depth_levels}"
+            subscribe_msg = {
+                "type": "subscribe",
+                "channel": channel
+            }
+            await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=10.0)
+            self.subscribed_contracts.add(contract_id)
+            
+            symbol = self.contract_to_symbol.get(contract_id, contract_id)
+            print(f"[EdgeX] Subscribed to {symbol} (contract: {contract_id}, levels: {settings.edgex_depth_levels})")
+        except asyncio.TimeoutError:
+            print(f"[EdgeX] Timeout subscribing to contract {contract_id}")
+        except ConnectionClosed:
+            pass
+        except Exception as e:
+            print(f"[EdgeX] Error subscribing to contract {contract_id}: {e}")
     
     async def _heartbeat_loop(self, ws: websockets.WebSocketClientProtocol):
         """Background task to send periodic pings."""
         try:
-            while True:
+            while ws.open:
                 await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
-                await ws.ping()
+                if not ws.open:
+                    return
+                try:
+                    pong = await ws.ping()
+                    await asyncio.wait_for(pong, timeout=15.0)
+                except asyncio.TimeoutError:
+                    print("[EdgeX] Ping timeout")
+                except ConnectionClosed:
+                    return
         except asyncio.CancelledError:
             pass
+        except ConnectionClosed:
+            pass  # Will reconnect
         except Exception as e:
             print(f"[EdgeX] Heartbeat loop error: {e}")
     
@@ -279,9 +299,9 @@ class EdgeXClient:
                 
                 async with websockets.connect(
                     settings.edgex_ws_url,
-                    ping_interval=20,
-                    ping_timeout=10,
-                    close_timeout=5
+                    ping_interval=30,
+                    ping_timeout=20,
+                    close_timeout=10
                 ) as ws:
                     self.ws = ws
                     delay = 1  # Reset delay on success

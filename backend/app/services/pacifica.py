@@ -154,32 +154,52 @@ class PacificaClient:
     
     async def _subscribe_symbol(self, ws: websockets.WebSocketClientProtocol, symbol: str, agg_level: int):
         """Send subscription message for a symbol at a specific aggregation level."""
-        subscribe_msg = {
-            "method": "subscribe",
-            "params": {
-                "source": "book",
-                "symbol": symbol,
-                "agg_level": agg_level
+        if not ws.open:
+            return
+        try:
+            subscribe_msg = {
+                "method": "subscribe",
+                "params": {
+                    "source": "book",
+                    "symbol": symbol,
+                    "agg_level": agg_level
+                }
             }
-        }
-        await ws.send(json.dumps(subscribe_msg))
-        self.subscribed_symbols[agg_level].add(symbol)
+            await asyncio.wait_for(ws.send(json.dumps(subscribe_msg)), timeout=10.0)
+            self.subscribed_symbols[agg_level].add(symbol)
+        except asyncio.TimeoutError:
+            print(f"[Pacifica-{agg_level}] Timeout subscribing to {symbol}")
+        except ConnectionClosed:
+            pass
+        except Exception as e:
+            print(f"[Pacifica-{agg_level}] Error subscribing to {symbol}: {e}")
     
     async def _send_heartbeat(self, ws: websockets.WebSocketClientProtocol):
         """Send heartbeat to keep connection alive."""
+        if not ws.open:
+            return
         try:
-            await ws.ping()
+            pong = await ws.ping()
+            await asyncio.wait_for(pong, timeout=15.0)
+        except asyncio.TimeoutError:
+            print("[Pacifica] Heartbeat timeout")
+        except ConnectionClosed:
+            pass  # Will reconnect
         except Exception as e:
             print(f"[Pacifica] Error sending heartbeat: {e}")
     
     async def _heartbeat_loop(self, ws: websockets.WebSocketClientProtocol, agg_level: int):
         """Background task to send periodic heartbeats."""
         try:
-            while True:
+            while ws.open:
                 await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
+                if not ws.open:
+                    return
                 await self._send_heartbeat(ws)
         except asyncio.CancelledError:
             pass
+        except ConnectionClosed:
+            pass  # Will reconnect
         except Exception as e:
             print(f"[Pacifica-{agg_level}] Heartbeat loop error: {e}")
     
@@ -196,9 +216,9 @@ class PacificaClient:
                 
                 async with websockets.connect(
                     ws_url,
-                    ping_interval=20,
-                    ping_timeout=10,
-                    close_timeout=5
+                    ping_interval=30,
+                    ping_timeout=20,
+                    close_timeout=10
                 ) as ws:
                     delay = 1  # Reset delay on success
                     self._connected = True
