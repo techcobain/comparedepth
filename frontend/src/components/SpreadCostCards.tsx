@@ -364,10 +364,9 @@ export function SpreadCostCards({ data, visibleExchanges, selectedMarket }: Spre
       .filter(item => item.visible)
       .sort((a, b) => b.depth - a.depth);
   }, [maxDepths, visibleExchanges, lighterFeeRate, hlFeeRate, extendedFeeRate, pacificaFeeRate, edgexFeeRate, paradexFeeRate, binanceFeeRate, bybitFeeRate]);
-  
-  if (!data) return null;
 
   // Prepare chart data for the selected size
+  // Must be before early return to satisfy Rules of Hooks
   const chartData = useMemo(() => {
     const selectedSpread = spreads[chartSizeIndex];
     if (!selectedSpread) return [];
@@ -389,6 +388,8 @@ export function SpreadCostCards({ data, visibleExchanges, selectedMarket }: Spre
         return (a.cost ?? 0) - (b.cost ?? 0);
       });
   }, [spreads, chartSizeIndex, sortedExchanges]);
+  
+  if (!data) return null;
 
   // Custom tooltip for the chart
   const CustomTooltip = ({ active, payload }: any) => {
