@@ -159,6 +159,7 @@ function App() {
         <SpreadCostCards 
           data={depthData}
           visibleExchanges={visibleExchanges}
+          selectedMarket={selectedMarket}
         />
 
         {/* Footer */}

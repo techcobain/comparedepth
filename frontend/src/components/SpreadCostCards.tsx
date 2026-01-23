@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import type { ExchangeDepthResponse, DepthData } from '../types';
 import type { VisibleExchanges } from '../App';
 
 interface SpreadCostCardsProps {
   data: ExchangeDepthResponse | null;
   visibleExchanges: VisibleExchanges;
+  selectedMarket: string | null;
 }
 
 type LighterFeeType = 'free' | 'premium';
@@ -166,7 +168,21 @@ function InsufficientLiquidityDisplay() {
   );
 }
 
-export function SpreadCostCards({ data, visibleExchanges }: SpreadCostCardsProps) {
+// Exchange colors for the chart
+const exchangeColors: Record<string, string> = {
+  'Lighter': '#3b82f6',      // blue
+  'Hyperliquid': '#8b5cf6',  // purple
+  'Extended': '#10b981',     // green
+  'Pacifica': '#f59e0b',     // amber
+  'EdgeX': '#ef4444',         // red
+  'Paradex': '#06b6d4',       // cyan
+  'Binance': '#f59e0b',       // amber
+  'Bybit': '#10b981',         // green
+};
+
+export function SpreadCostCards({ data, visibleExchanges, selectedMarket }: SpreadCostCardsProps) {
+  const [viewMode, setViewMode] = useState<'cards' | 'chart'>('cards');
+  const [chartSizeIndex, setChartSizeIndex] = useState<number>(0); // Default to $10K
   const [lighterFee, setLighterFee] = useState<LighterFeeType>('free');
   const [hlFeeType, setHlFeeType] = useState<HyperliquidFeeType>('standard');
   const [hlCustomFee, setHlCustomFee] = useState<string>('4.5');
@@ -350,9 +366,79 @@ export function SpreadCostCards({ data, visibleExchanges }: SpreadCostCardsProps
   }, [maxDepths, visibleExchanges, lighterFeeRate, hlFeeRate, extendedFeeRate, pacificaFeeRate, edgexFeeRate, paradexFeeRate, binanceFeeRate, bybitFeeRate]);
   
   if (!data) return null;
+
+  // Prepare chart data for the selected size
+  const chartData = useMemo(() => {
+    const selectedSpread = spreads[chartSizeIndex];
+    if (!selectedSpread) return [];
+
+    return sortedExchanges
+      .map(exchange => {
+        const spreadData = selectedSpread[exchange.key];
+        return {
+          exchange: exchange.name,
+          cost: spreadData.total,
+          isMissing: spreadData.total === null,
+        };
+      })
+      .sort((a, b) => {
+        // Sort by cost ascending, but put missing values at the end
+        if (a.isMissing && b.isMissing) return 0;
+        if (a.isMissing) return 1;
+        if (b.isMissing) return -1;
+        return (a.cost ?? 0) - (b.cost ?? 0);
+      });
+  }, [spreads, chartSizeIndex, sortedExchanges]);
+
+  // Custom tooltip for the chart
+  const CustomTooltip = ({ active, payload }: any) => {
+    if (active && payload && payload.length) {
+      const data = payload[0].payload;
+      return (
+        <div className="bg-[var(--bg-secondary)] border border-[var(--border-color)] rounded px-3 py-2 shadow-lg">
+          <p className="text-[var(--text-primary)] font-medium mb-1">
+            {data.exchange}
+          </p>
+          <p className="text-[var(--text-muted)] text-sm">
+            {data.isMissing ? '—' : `${data.cost.toFixed(1)} bps`}
+          </p>
+        </div>
+      );
+    }
+    return null;
+  };
   
   return (
     <div className="mt-6">
+      {/* View Toggle */}
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-base sm:text-lg font-semibold text-[var(--text-primary)]">
+          Execution Costs
+        </h2>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setViewMode('cards')}
+            className={`px-3 py-1.5 text-xs sm:text-sm rounded transition-all ${
+              viewMode === 'cards'
+                ? 'bg-[var(--bg-secondary)] text-[var(--text-primary)] border border-[var(--text-muted)]'
+                : 'text-[var(--text-muted)] border border-[var(--border-color)] hover:border-[var(--text-muted)]'
+            }`}
+          >
+            Cards
+          </button>
+          <button
+            onClick={() => setViewMode('chart')}
+            className={`px-3 py-1.5 text-xs sm:text-sm rounded transition-all ${
+              viewMode === 'chart'
+                ? 'bg-[var(--bg-secondary)] text-[var(--text-primary)] border border-[var(--text-muted)]'
+                : 'text-[var(--text-muted)] border border-[var(--border-color)] hover:border-[var(--text-muted)]'
+            }`}
+          >
+            Chart
+          </button>
+        </div>
+      </div>
+
       {/* Fee Selectors */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center gap-3 sm:gap-6 mb-4">
         {/* Lighter Fee Selector */}
@@ -678,8 +764,83 @@ export function SpreadCostCards({ data, visibleExchanges }: SpreadCostCardsProps
           </div>
         )}
       </div>
+
+      {/* Chart View */}
+      {viewMode === 'chart' && (
+        <div className="glass-panel p-4 sm:p-6">
+          {/* Chart Header with Market and Size Toggle */}
+          <div className="mb-4 sm:mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-semibold text-[var(--text-primary)]">
+                  {selectedMarket || 'Select Market'} • {ORDER_SIZE_LABELS[chartSizeIndex]}
+                </h3>
+              </div>
+              {/* Size Toggle */}
+              <div className="flex gap-1 bg-[var(--bg-secondary)] p-1 rounded">
+                {ORDER_SIZE_LABELS.map((label, index) => (
+                  <button
+                    key={label}
+                    onClick={() => setChartSizeIndex(index)}
+                    className={`px-2 sm:px-3 py-1 text-xs sm:text-sm font-medium rounded transition-all ${
+                      chartSizeIndex === index
+                        ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Bar Chart */}
+          <div className="w-full" style={{ height: '400px' }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={chartData}
+                layout="vertical"
+                margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
+                <XAxis
+                  type="number"
+                  stroke="var(--text-muted)"
+                  tick={{ fill: 'var(--text-secondary)', fontSize: 12 }}
+                  tickFormatter={(value) => `${value.toFixed(1)} bps`}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="exchange"
+                  stroke="var(--text-muted)"
+                  tick={{ fill: 'var(--text-secondary)', fontSize: 12 }}
+                  width={100}
+                />
+                <Tooltip content={<CustomTooltip />} />
+                <Bar
+                  dataKey="cost"
+                  radius={[0, 4, 4, 0]}
+                  isAnimationActive={true}
+                  animationDuration={500}
+                  animationEasing="ease-in-out"
+                >
+                  {chartData.map((entry, index) => (
+                    <Cell
+                      key={`cell-${index}`}
+                      fill={entry.isMissing ? 'var(--text-muted)' : (exchangeColors[entry.exchange] || '#3b82f6')}
+                      opacity={entry.isMissing ? 0.3 : 1}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
       
       {/* Spread Cost Cards */}
+      {viewMode === 'cards' && (
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         {spreads.map((spread, index) => {
           // Sort exchanges by lowest execution cost for this specific order size
@@ -749,6 +910,7 @@ export function SpreadCostCards({ data, visibleExchanges }: SpreadCostCardsProps
           );
         })}
       </div>
+      )}
     </div>
   );
 }
