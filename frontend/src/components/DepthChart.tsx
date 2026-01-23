@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AreaChart,
   Area,
@@ -314,10 +314,14 @@ function CustomTooltip({ active, payload, label }: CustomTooltipProps) {
 }
 
 export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }: DepthChartProps) {
+  const [showChart, setShowChart] = useState(false);
+  const [showWarning, setShowWarning] = useState(false);
+
+  // Only process chart data when chart is visible to save RAM
   const chartData = useMemo(() => {
-    if (!data) return [];
+    if (!showChart || !data) return [];
     return processDepthData(data.lighter, data.hyperliquid, data.extended, data.pacifica, data.edgex, data.paradex, data.binance, data.bybit, visibleExchanges, maxPctDeviation);
-  }, [data, visibleExchanges, maxPctDeviation]);
+  }, [data, visibleExchanges, maxPctDeviation, showChart]);
 
   // Calculate max Y value for consistent axis scaling
   const maxYValue = useMemo(() => {
@@ -470,7 +474,8 @@ export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }:
     );
   }
 
-  if (chartData.length === 0) {
+  // Only show "waiting" message if chart is enabled but data is empty
+  if (showChart && chartData.length === 0) {
     return (
       <div className="glass-panel p-3 sm:p-6 h-[300px] sm:h-[500px] flex items-center justify-center">
         <div className="text-center">
@@ -510,15 +515,83 @@ export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }:
     return `${data.symbol} Depth`;
   };
 
+  const handleToggleChart = () => {
+    if (!showChart) {
+      // Show warning before enabling chart
+      setShowWarning(true);
+    } else {
+      setShowChart(false);
+    }
+  };
+
+  const handleConfirmShow = () => {
+    setShowWarning(false);
+    setShowChart(true);
+  };
+
   return (
     <div className="glass-panel p-3 sm:p-6">
+      {/* RAM Warning Modal */}
+      {showWarning && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="glass-panel p-6 max-w-md w-full shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-yellow-500/20 flex items-center justify-center">
+                <svg className="w-5 h-5 text-yellow-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              </div>
+              <h3 className="text-lg font-semibold text-[var(--text-primary)]">RAM Usage Warning</h3>
+            </div>
+            <p className="text-[var(--text-secondary)] mb-6 leading-relaxed">
+              The depth chart visualization requires significant memory to render. Be careful when enabling multiple exchanges at once, as this may slow down your browser.
+            </p>
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setShowWarning(false)}
+                className="px-4 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmShow}
+                className="px-4 py-2 text-sm bg-[var(--bg-tertiary)] text-[var(--text-primary)] rounded border border-[var(--border-color)] hover:border-[var(--text-muted)] transition-colors"
+              >
+                Show Chart
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4 sm:mb-6 gap-4">
-        <div>
-          <h2 className="text-lg sm:text-xl font-semibold">{getTitle()}</h2>
-          <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-            Mid Price: ${avgMidPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
-          </p>
+        <div className="flex items-center gap-3">
+          <div>
+            <h2 className="text-lg sm:text-xl font-semibold">{getTitle()}</h2>
+            <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
+              Mid Price: ${avgMidPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+            </p>
+          </div>
+          {/* Toggle Button */}
+          <button
+            onClick={handleToggleChart}
+            className={`ml-2 p-2 rounded transition-all ${
+              showChart
+                ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)] border border-[var(--text-muted)]'
+                : 'text-[var(--text-muted)] border border-[var(--border-color)] hover:border-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+            title={showChart ? 'Hide depth chart' : 'Show depth chart'}
+          >
+            <svg
+              className={`w-5 h-5 transition-transform ${showChart ? 'rotate-180' : ''}`}
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-3 sm:gap-6 pb-2 sm:pb-0">
           {sortedLegendItems.map(item => (
@@ -556,8 +629,8 @@ export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }:
         </div>
       </div>
 
-
-      {/* Chart */}
+      {/* Chart (collapsible) */}
+      {showChart && (
       <div className="h-[300px] sm:h-[400px]">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
@@ -867,6 +940,16 @@ export function DepthChart({ data, loading, visibleExchanges, maxPctDeviation }:
           </AreaChart>
         </ResponsiveContainer>
       </div>
+      )}
+
+      {/* Collapsed state hint */}
+      {!showChart && (
+        <div className="py-4 text-center">
+          <p className="text-sm text-[var(--text-muted)]">
+            Click the arrow above to expand the depth chart visualization
+          </p>
+        </div>
+      )}
     </div>
   );
 }
